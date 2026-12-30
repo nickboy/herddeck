@@ -374,6 +374,9 @@ export class AgentSlotAction extends SingletonAction {
     // Single command handles both focus tracking AND foregrounding the
     // terminal app (daemon-side) — v2 unifies claudedeck's
     // session:focus + session:jump pair. Plugin does no AppleScript.
-    this.deps.bridge.send({ type: "agent:focus", target: agent.target, paneId: agent.paneId });
+    this.deps.bridge.send(
+      { type: "agent:focus", target: agent.target, paneId: agent.paneId },
+      ev.action,
+    );
   }
 }

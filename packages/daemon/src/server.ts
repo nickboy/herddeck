@@ -6,6 +6,7 @@
 import type { ServerWebSocket } from "bun";
 import { answerKeys } from "./answerMap";
 import { HerdrApiError } from "./herdr/client";
+import type { TargetMonitor } from "./herdr/monitor";
 import { logDiag } from "./log";
 import type { SessionRegistry } from "./registry";
 import type { AgentSnapshot, TargetSnapshot, WsCommand, WsEvent } from "./wire";
@@ -77,8 +78,8 @@ export class DeckServer {
         close: (ws) => {
           this.sockets.delete(ws);
         },
-        message: (_ws, message) => {
-          void this.handleCommand(String(message));
+        message: (ws, message) => {
+          void this.handleCommand(ws, String(message));
         },
       },
     });
@@ -118,7 +119,7 @@ export class DeckServer {
     ws.send(JSON.stringify(event));
   }
 
-  private async handleCommand(raw: string): Promise<void> {
+  private async handleCommand(ws: ServerWebSocket<unknown>, raw: string): Promise<void> {
     let cmd: WsCommand;
     try {
       cmd = JSON.parse(raw) as WsCommand;
@@ -131,22 +132,27 @@ export class DeckServer {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       logDiag(`ws-cmd ${cmd.type} failed: ${msg}`);
+      this.send(ws, { type: "command:failed", command: cmd, reason: msg });
     }
+  }
+
+  private monitorOrThrow(target: string): TargetMonitor {
+    const monitor = this.deps.registry.monitorFor(target);
+    if (!monitor) throw new Error(`unknown target: ${target}`);
+    return monitor;
   }
 
   private async dispatch(cmd: WsCommand): Promise<void> {
     const { registry } = this.deps;
     switch (cmd.type) {
       case "agent:focus": {
-        const monitor = registry.monitorFor(cmd.target);
-        if (!monitor) return;
+        const monitor = this.monitorOrThrow(cmd.target);
         await monitor.call("agent.focus", { target: cmd.paneId });
         if (registry.focusTerminalFor(cmd.target)) await this.deps.focusTerminal();
         return;
       }
       case "agent:answer": {
-        const monitor = registry.monitorFor(cmd.target);
-        if (!monitor) return;
+        const monitor = this.monitorOrThrow(cmd.target);
         const agent = registry.agentFor(cmd.target, cmd.paneId);
         const keys = answerKeys(agent?.agentKind ?? null, cmd.kind);
         try {
@@ -163,14 +169,12 @@ export class DeckServer {
         return;
       }
       case "agent:keys": {
-        const monitor = registry.monitorFor(cmd.target);
-        if (!monitor) return;
+        const monitor = this.monitorOrThrow(cmd.target);
         await monitor.call("pane.send_keys", { pane_id: cmd.paneId, keys: cmd.keys });
         return;
       }
       case "worktree:create": {
-        const monitor = registry.monitorFor(cmd.target);
-        if (!monitor) return;
+        const monitor = this.monitorOrThrow(cmd.target);
         // Omit workspace_id entirely when unset — herdr's optional
         // fields aren't guaranteed to accept an explicit JSON null.
         await monitor.call(
@@ -182,8 +186,7 @@ export class DeckServer {
         return;
       }
       case "prompt:canned": {
-        const monitor = registry.monitorFor(cmd.target);
-        if (!monitor) return;
+        const monitor = this.monitorOrThrow(cmd.target);
         await monitor.call("agent.prompt", { target: cmd.paneId, text: cmd.text });
         return;
       }

@@ -201,6 +201,26 @@ describe("BridgeClient message handling", () => {
   });
 });
 
+describe("BridgeClient command:failed", () => {
+  test("alerts the key that sent the failed command, and no other", () => {
+    client = makeClient();
+    client.start();
+    latestSocket()?.open();
+    const alerts: string[] = [];
+    const key = (name: string) => ({
+      showAlert: async () => {
+        alerts.push(name);
+      },
+    });
+    const first = { type: "agent:focus", target: "workbox", paneId: "p1" } as const;
+    const second = { type: "agent:focus", target: "local", paneId: "p2" } as const;
+    client.send(first, key("first"));
+    client.send(second, key("second"));
+    latestSocket()?.message({ type: "command:failed", command: first, reason: "offline" });
+    expect(alerts).toEqual(["first"]);
+  });
+});
+
 describe("BridgeClient reconnect with exponential backoff", () => {
   test("schedules reconnect after close", () => {
     client = makeClient();
