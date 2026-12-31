@@ -90,7 +90,7 @@ export class WorktreeAction extends SingletonAction {
     }
     this.pending = true;
     await this.repaint();
-    const sent = this.deps.bridge.send({ type: "worktree:create", target });
+    const sent = this.deps.bridge.send({ type: "worktree:create", target }, ev.action);
     if (!sent) {
       this.pending = false;
       await this.repaint();

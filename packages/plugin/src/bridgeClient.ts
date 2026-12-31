@@ -4,6 +4,11 @@ import type { WsCommand, WsEvent } from "./wire";
 
 export type BridgeState = "disconnected" | "connecting" | "connected";
 
+/** A Stream Deck key that can flash its failure indicator. */
+export interface AlertableKey {
+  showAlert(): Promise<void>;
+}
+
 export interface BridgeClientOptions {
   /** Path to the daemon's 0600 auth-token file; read fresh on every
    * connect attempt (the daemon regenerates it on restart). Absent or
@@ -58,6 +63,8 @@ export class BridgeClient extends EventEmitter {
   private backoffMs: number;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private outbound: string[] = [];
+  /** Serialised command → the key that last sent it, for `command:failed`. */
+  private readonly senders = new Map<string, AlertableKey>();
 
   constructor(opts: BridgeClientOptions = {}) {
     super();
@@ -115,8 +122,9 @@ export class BridgeClient extends EventEmitter {
    * flashed the Stream Deck's "ok" checkmark for presses that never
    * reached the daemon).
    */
-  send(cmd: WsCommand): boolean {
+  send(cmd: WsCommand, key?: AlertableKey): boolean {
     const serialised = JSON.stringify(cmd);
+    if (key) this.senders.set(serialised, key);
     if (this.state === "connected" && this.socket) {
       this.socket.send(serialised);
       return true;
@@ -140,6 +148,9 @@ export class BridgeClient extends EventEmitter {
     socket.onmessage = (e: { data: string }) => {
       try {
         const parsed = JSON.parse(e.data) as WsEvent;
+        if (parsed.type === "command:failed") {
+          void this.senders.get(JSON.stringify(parsed.command))?.showAlert();
+        }
         this.emit("event", parsed);
       } catch {
         // Malformed JSON — drop. Daemon never sends junk, so this is defensive.

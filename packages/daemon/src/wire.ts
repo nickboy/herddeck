@@ -41,7 +41,9 @@ export type WsEvent =
   | { type: "targets:update"; targets: TargetSnapshot[] }
   | { type: "agents:update"; agents: AgentSnapshot[] }
   | { type: "plan:update"; snapshot: PlanUsageSnapshot }
-  | { type: "plan:error"; reason: string };
+  | { type: "plan:error"; reason: string }
+  /** Sent only to the plugin that issued `command`, echoed back as received. */
+  | { type: "command:failed"; command: WsCommand; reason: string };
 
 export type WsCommand =
   | { type: "agent:focus"; target: string; paneId: string }

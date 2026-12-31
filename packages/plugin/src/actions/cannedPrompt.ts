@@ -97,12 +97,15 @@ export class CannedPromptAction extends SingletonAction<CannedPromptSettings> {
       return;
     }
     const text = resolveCannedPromptText(ev.payload.settings.text);
-    const sent = this.deps.bridge.send({
-      type: "prompt:canned",
-      target: agent.target,
-      paneId: agent.paneId,
-      text,
-    });
+    const sent = this.deps.bridge.send(
+      {
+        type: "prompt:canned",
+        target: agent.target,
+        paneId: agent.paneId,
+        text,
+      },
+      ev.action,
+    );
     if (!sent) {
       await ev.action.showAlert();
       return;
