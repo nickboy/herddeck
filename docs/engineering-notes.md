@@ -4,10 +4,10 @@ Source material for writing about the project. Everything here is
 measured on real hardware against a real account, not reconstructed from
 memory — where a number appears, it came out of a log or a live probe.
 
-Built 2026-08-06 to 2026-08-09. 35 commits on `main`, 37 pull requests,
-four packages, 504 tests across 32 files. Roughly 7,250 lines of source
-against 7,500 lines of test — a ratio that was not a target, but is a
-fair summary of where the difficulty lived.
+Built 2026-08-06 to 2026-08-09. As of 2026-08-09: 35 commits on `main`,
+37 pull requests, four packages, 504 tests across 32 files. Roughly 7,250
+lines of source against 7,500 lines of test — a ratio that was not a
+target, but is a fair summary of where the difficulty lived.
 
 ---
 
@@ -334,9 +334,9 @@ THRESHOLD_YELLOW === STATUS_COLOURS.working    // "#f9e2af"
 THRESHOLD_RED    === STATUS_COLOURS.blocked    // "#f38ba8"
 ```
 
-Nine of eighteen ring/background combinations fell under the 3:1
-non-text contrast floor, and three were **1.00:1** — the ring and the
-background were the same colour.
+Eleven of eighteen ring/background combinations fell under the 3:1
+non-text contrast floor, and three were **1.00:1** — the ring had the
+same luminance as the background.
 
 Invisible would have been the good outcome. What actually happened is
 worse: the *unfilled* part of the ring still draws a dark track. So a
@@ -581,6 +581,8 @@ that cannot be wrong is not a review.
 ---
 
 ## 9. Numbers
+
+As of 2026-08-09.
 
 | | |
 | --- | --- |
