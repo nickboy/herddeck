@@ -251,6 +251,47 @@ describe("DeckServer", () => {
     });
   });
 
+  describe("command:failed", () => {
+    const focus = { type: "agent:focus", target: "workbox", paneId: "p1" } as const;
+
+    async function sendFocus(registry: SessionRegistry) {
+      server = new DeckServer(makeDeps(registry).deps);
+      const p = nextPort();
+      server.start(p);
+      const sender = await connectClient(p);
+      const other = await connectClient(p);
+      sockets.push(sender.ws, other.ws);
+      await waitUntil(() => sender.received.length >= 3 && other.received.length >= 3);
+      sender.ws.send(JSON.stringify(focus));
+      await waitUntil(() => sender.received.length >= 4);
+      return { sender, other };
+    }
+
+    test("a rejected herdr call is reported to the sender only", async () => {
+      const monitor = makeMonitor({
+        "agent.focus": () => {
+          throw new Error("connect ECONNREFUSED");
+        },
+      });
+      const { sender, other } = await sendFocus(makeRegistry({ monitors: { workbox: monitor } }));
+      expect(sender.received.at(-1)).toEqual({
+        type: "command:failed",
+        command: focus,
+        reason: "connect ECONNREFUSED",
+      });
+      expect(other.received).toHaveLength(3);
+    });
+
+    test("an unknown target is reported too", async () => {
+      const { sender } = await sendFocus(makeRegistry({}));
+      expect(sender.received.at(-1)).toEqual({
+        type: "command:failed",
+        command: focus,
+        reason: "unknown target: workbox",
+      });
+    });
+  });
+
   describe("agent:answer", () => {
     test("agent_not_ready falls back to pane.send_keys with the same keys", async () => {
       const monitor = makeMonitor({

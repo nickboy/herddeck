@@ -12,6 +12,7 @@
 // re-derived here with small, deliberately minimal readers instead of
 // sharing daemon/src/config.ts's full TOML parser.
 
+import { accessSync, constants as fsConstants } from "node:fs";
 import {
   cpSync,
   existsSync,
@@ -59,7 +60,8 @@ export interface CliOptions {
   launchAgentsDir: string;
   /** Repo root, used to locate packages/daemon/src/index.ts for the plist. */
   repoRoot: string;
-  /** Absolute path to the bun executable running this process. */
+  /** Absolute path to the bun executable for ProgramArguments[0]. Must
+   * survive a package-manager upgrade — see pickBunPath. */
   bunPath: string;
   uid: string;
   fetchImpl: FetchLike;
@@ -108,6 +110,105 @@ function defaultExec(): ExecFn {
   };
 }
 
+/**
+ * Version-shaped tokens in a path segment. Deliberately biased toward
+ * matching, because the two failure directions do not cost the same:
+ *
+ *   false positive -> one extra warning, install proceeds, daemon runs
+ *   false negative -> a daemon that cannot start, discovered weeks later
+ *
+ * That is only safe because the paths we must NOT match carry no digits
+ * at all — `/opt/homebrew/bin/bun`, `/usr/local/bin/bun`,
+ * `~/.bun/bin/bun`, mise's `shims/bun`. A Homebrew versioned-formula
+ * alias like `bun@1` is the one near miss, and it survives: it is
+ * neither dotted nor a bare number.
+ *
+ * One known false positive, kept deliberately: a Homebrew versioned
+ * formula carrying a minor — `bun@1.1`, `node@20.1` — contains a dotted
+ * pair, so it is flagged pinned even though its `opt` symlink is stable
+ * across patch upgrades of that line. The cost is one spurious warning
+ * and a working install. Do NOT fix it by narrowing the dotted pattern:
+ * that reopens `1.4.0-beta.1` and every other real hole, trading a
+ * harmless warning for the outage.
+ */
+const DOTTED_VERSION = /\d+\.\d+/; // 1.4.0, 3.14, v1.4.0, 1.4.0-beta.1, bun-v1.4.0
+const BARE_VERSION_DIR = /^v?\d+$/; // /opt/x/2/bin/bun
+const DATE_STAMP = /\d{4}-\d{2}-\d{2}/; // 2026-08-14
+
+/**
+ * Whether a path will stop existing the next time its package manager
+ * upgrades. `/opt/homebrew/bin/bun` survives; the Cellar path it points
+ * at does not.
+ *
+ * `/nix/store` is called out separately: its entries are immutable and
+ * garbage-collected, so every path under it is pinned by construction
+ * even when the hash-prefixed segment does not look like a version.
+ */
+export function looksVersionPinned(path: string): boolean {
+  if (path.startsWith("/nix/store/")) return true;
+  return path
+    .split("/")
+    .some((seg) => DOTTED_VERSION.test(seg) || BARE_VERSION_DIR.test(seg) || DATE_STAMP.test(seg));
+}
+
+/** Whether a path exists and is executable. `isFile()` alone is not
+ * enough: a present but non-executable file passes it, goes into the
+ * plist, and fails only when launchd tries to spawn it.
+ *
+ * Its tests use real chmod'd files rather than an injected fs, because
+ * interrogating the filesystem is the whole job. The one environment
+ * where that bites is a `noexec` mount, where the 0o755 case would fail
+ * for reasons unrelated to the code. */
+export function isExecutableFile(path: string): boolean {
+  try {
+    if (!statSync(path).isFile()) return false;
+    accessSync(path, fsConstants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface BunPathChoice {
+  /** null when no candidate was usable — install must refuse, not guess. */
+  path: string | null;
+  /** True when no upgrade-proof candidate existed and we had to settle. */
+  pinned: boolean;
+}
+
+/**
+ * Choose the bun path to bake into the LaunchAgent.
+ *
+ * `process.execPath` is the obvious answer and the wrong one: Bun reports
+ * where it really lives, not the symlink it was invoked through, so a
+ * plist written from it names a path the next package upgrade deletes.
+ * The failure is silent and delayed — launchd simply can never spawn the
+ * daemon again. See the "bun path must survive a package upgrade" tests
+ * for the real paths and the outage they came from.
+ *
+ * So prefer whatever a shell would run (`Bun.which("bun")`, normally the
+ * stable `/opt/homebrew/bin/bun` symlink) and fall back through the
+ * candidates, skipping any that names a version.
+ *
+ * Two "we could not do better" cases, which must not be conflated:
+ *
+ *   every candidate pinned -> install it and warn. A daemon that runs
+ *     today beats refusing to install, and the warning gets the problem
+ *     heard now instead of after the next upgrade.
+ *   no candidate usable    -> return null. There is no daemon that runs
+ *     today, so writing a path anyway just reproduces the exact failure
+ *     this fix exists to prevent, moved forward to install time.
+ */
+export function pickBunPath(
+  candidates: Array<string | null | undefined>,
+  isUsable: (path: string) => boolean,
+): BunPathChoice {
+  const usable = candidates.filter((c): c is string => Boolean(c)).filter(isUsable);
+  const stable = usable.find((c) => !looksVersionPinned(c));
+  if (stable) return { path: stable, pinned: false };
+  return { path: usable[0] ?? null, pinned: usable.length > 0 };
+}
+
 export function defaultCliOptions(): CliOptions {
   const home = homedir();
   const herddeckDir = join(home, ".herddeck");
@@ -122,7 +223,9 @@ export function defaultCliOptions(): CliOptions {
     configPath: join(herddeckDir, "config.toml"),
     launchAgentsDir: join(home, "Library", "LaunchAgents"),
     repoRoot,
-    bunPath: process.execPath,
+    // "" when nothing usable was found. Only install cares, and it
+    // refuses loudly; every other command must keep working.
+    bunPath: pickBunPath([Bun.which("bun"), process.execPath], isExecutableFile).path ?? "",
     uid: String(process.getuid?.() ?? 501),
     fetchImpl: fetch,
     exec: defaultExec(),
@@ -839,14 +942,63 @@ export async function runStatus(
 // ---------------------------------------------------------------------------
 
 export async function runInstall(opts: CliOptions, io: CliIO): Promise<number> {
+  // No usable bun means there is no daemon that runs today, so writing a
+  // plist anyway would only reproduce the exit-78 loop this fix exists to
+  // prevent — with the install pretending to have succeeded.
+  if (!opts.bunPath) {
+    io.stderr(
+      "no usable bun found: nothing on PATH and this process's own interpreter is not executable.\n  Install bun (brew install oven-sh/bun/bun) and re-run.\n",
+    );
+    return 1;
+  }
   mkdirSync(opts.herddeckDir, { recursive: true });
 
   const daemonEntry = join(opts.repoRoot, "packages", "daemon", "src", "index.ts");
   const logPath = join(opts.herddeckDir, "daemon.log");
   const plistPath = join(opts.launchAgentsDir, `${LAUNCHD_LABEL}.plist`);
 
+  // PATH order answers "what will still exist in six months", which is
+  // the right question — but it knows nothing about version, so a stale
+  // bun earlier on PATH can be baked in while install runs a newer one.
+  //
+  // Compare major.minor, not major. Every bun release so far is major 1,
+  // and the incident that motivated all of this was 1.3.14 -> 1.4.0 — so
+  // a major comparison could never fire, least of all on the case it was
+  // written for. Minor warns across 1.3.x -> 1.4.x and stays quiet for
+  // 1.4.0 vs 1.4.1, which is the balance worth having.
+  //
+  // Warn rather than fail: no incompatibility with an adjacent version
+  // is known, and refusing to install over one would be worse. Runs
+  // before anything is written, so the warning describes a decision not
+  // yet on disk and can be promoted to a hard failure without moving.
+  const version = await opts.exec(opts.bunPath, ["--version"]);
+  const minorOf = (v: string) => v.trim().split(".").slice(0, 2).join(".");
+  const chosen = minorOf(version.stdout);
+  if (version.exitCode !== 0) {
+    // A binary that cannot answer --version is not evidence of version
+    // skew, but it is evidence of something worse: the thing about to be
+    // written into the plist may not be bun at all. Staying silent here
+    // would leave the check quiet exactly when its subject is most
+    // suspect.
+    io.stderr(
+      `warning: ${opts.bunPath} did not answer --version; cannot confirm it is bun.\n  launchd will run it anyway — check the path before relying on the daemon.\n`,
+    );
+  } else if (chosen && chosen !== minorOf(Bun.version)) {
+    io.stderr(
+      `warning: ${opts.bunPath} is bun ${version.stdout.trim()}, but install is running bun ${Bun.version}.\n  The daemon will run under the former; check it is the one you meant.\n`,
+    );
+  }
+
   writeLaunchAgentPlist(plistPath, { bunPath: opts.bunPath, daemonEntry, logPath });
   io.stdout(`wrote LaunchAgent plist: ${plistPath}\n`);
+  // Say it now rather than let it surface as a dead daemon months from
+  // now: a version in this path means the next upgrade of that package
+  // deletes the binary launchd is told to run.
+  if (looksVersionPinned(opts.bunPath)) {
+    io.stderr(
+      `warning: ${opts.bunPath} names a version, so upgrading bun will break this agent.\n  Put a stable \`bun\` on PATH (e.g. Homebrew's /opt/homebrew/bin/bun) and re-run install.\n`,
+    );
+  }
 
   // Re-running install is the documented upgrade path, but launchd
   // refuses to bootstrap an already-loaded label ("Bootstrap failed: 5:

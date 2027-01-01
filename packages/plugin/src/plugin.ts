@@ -131,12 +131,15 @@ abstract class AnswerAction extends SingletonAction {
     // of the Stream Deck's default ok-checkmark so the user knows the
     // daemon won't act on this press (see claudedeck's
     // yes-button-bug.md Suspect A — same failure mode ported here).
-    const sent = bridge.send({
-      type: "agent:answer",
-      target: agent.target,
-      paneId: agent.paneId,
-      kind: this.kind,
-    });
+    const sent = bridge.send(
+      {
+        type: "agent:answer",
+        target: agent.target,
+        paneId: agent.paneId,
+        kind: this.kind,
+      },
+      ev.action,
+    );
     if (!sent) {
       plog(`keyDown answer.${this.kind} DROPPED bridge=${bridge.state}`);
       await ev.action.showAlert();
@@ -243,12 +246,15 @@ abstract class ArrowKeyAction extends SingletonAction {
       await ev.action.showAlert();
       return;
     }
-    const sent = bridge.send({
-      type: "agent:keys",
-      target: agent.target,
-      paneId: agent.paneId,
-      keys: [this.direction],
-    });
+    const sent = bridge.send(
+      {
+        type: "agent:keys",
+        target: agent.target,
+        paneId: agent.paneId,
+        keys: [this.direction],
+      },
+      ev.action,
+    );
     if (!sent) {
       await ev.action.showAlert();
       return;
@@ -474,6 +480,12 @@ bridge.on("event", async (event: WsEvent) => {
       planMetrics = event.snapshot.metrics;
       planError = undefined;
       await repaintPlan();
+      return;
+    }
+    case "command:failed": {
+      // The key itself is alerted by BridgeClient.
+      plog(`command:failed ${event.command.type}: ${event.reason}`);
+      if (event.command.type === "worktree:create") await worktreeAction.clearPending();
       return;
     }
     case "plan:error": {
