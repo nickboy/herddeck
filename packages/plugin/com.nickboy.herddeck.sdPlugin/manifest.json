@@ -1,6 +1,6 @@
 {
   "Name": "HerdDeck",
-  "Version": "0.0.1.0",
+  "Version": "0.1.0.0",
   "Author": "nickboy",
   "Description": "Monitor and control herdr agents on Stream Deck MK.2 via the HerdDeck daemon.",
   "URL": "https://github.com/nickboy/herddeck",

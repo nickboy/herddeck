@@ -12,7 +12,7 @@
     },
     "packages/cli": {
       "name": "@herddeck/cli",
-      "version": "0.0.1",
+      "version": "0.1.0",
       "bin": {
         "herddeck": "./src/herddeck.ts",
       },
@@ -22,14 +22,14 @@
     },
     "packages/daemon": {
       "name": "@herddeck/daemon",
-      "version": "0.0.1",
+      "version": "0.1.0",
       "dependencies": {
         "@herddeck/protocol": "workspace:*",
       },
     },
     "packages/plugin": {
       "name": "@herddeck/plugin",
-      "version": "0.0.1",
+      "version": "0.1.0",
       "dependencies": {
         "@elgato/streamdeck": "^2.1.0",
         "ws": "^8.20.0",
@@ -40,7 +40,7 @@
     },
     "packages/protocol": {
       "name": "@herddeck/protocol",
-      "version": "0.0.1",
+      "version": "0.1.0",
     },
   },
   "packages": {
